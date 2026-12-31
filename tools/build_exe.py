@@ -86,6 +86,8 @@ def main():
         "scipy",
         "--exclude-module",
         "torch",
+        "--exclude-module",
+        "pygame",
         "--log-level",
         "WARN",
     ]

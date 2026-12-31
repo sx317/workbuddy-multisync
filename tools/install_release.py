@@ -161,12 +161,12 @@ def main() -> int:
         (DESKTOP / "WorkBuddy 国内分身.lnk", str(exe_dst), "--launch cn", icon_cn, workdir, "启动国内版 WorkBuddy 分身（先自动同步，常驻托盘守护）"),
         (DESKTOP / "WorkBuddy 国际分身.lnk", str(exe_dst), "--launch ai", icon_ai, workdir, "启动国际版 WorkBuddy 分身（先自动同步，常驻托盘守护）"),
     ]
-    for name, target, args, icon, wd, desc in shortcuts:
-        ok = create_shortcut(str(name), target, args=args, icon=icon, workdir=wd, desc=desc)
+    for name, target, lnk_args, icon, wd, desc in shortcuts:
+        ok = create_shortcut(str(name), target, args=lnk_args, icon=icon, workdir=wd, desc=desc)
         print(f"[{'OK' if ok else 'FAIL'}] {name}")
         # Start Menu copies
         sm = START_MENU / Path(name).name
-        ok2 = create_shortcut(str(sm), target, args=args, icon=icon, workdir=wd, desc=desc)
+        ok2 = create_shortcut(str(sm), target, args=lnk_args, icon=icon, workdir=wd, desc=desc)
         print(f"[{'OK' if ok2 else 'FAIL'}] {sm}")
 
     # Recovery & audit tool shortcut -> console python.exe + recover_wbms.py
