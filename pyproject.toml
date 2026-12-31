@@ -29,8 +29,8 @@ dependencies = []
 build = ["pyinstaller>=6.10", "pystray>=0.19.5", "Pillow>=10.0"]
 
 [project.urls]
-Homepage = "https://github.com/crt278979/workbuddy-multisync"
-Issues = "https://github.com/crt278979/workbuddy-multisync/issues"
+Homepage = "https://github.com/sx317/workbuddy-multisync"
+Issues = "https://github.com/sx317/workbuddy-multisync/issues"
 
 [tool.setuptools]
 package-dir = { "" = "app_src" }

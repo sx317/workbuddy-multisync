@@ -17,7 +17,7 @@
 获取代码：
 
 ```powershell
-git clone https://github.com/crt278979/workbuddy-multisync.git
+git clone https://github.com/sx317/workbuddy-multisync.git
 cd workbuddy-multisync
 ```
 
@@ -245,7 +245,7 @@ git add .
 git status                               # 确认没有 .research / .build-deps / dist / e2e_report.json 等
 git commit -m "feat: WorkBuddy MultiSync v1.0.0"
 git branch -M main
-git remote add origin https://github.com/crt278979/workbuddy-multisync.git
+git remote add origin https://github.com/sx317/workbuddy-multisync.git
 git push -u origin main
 ```
 
