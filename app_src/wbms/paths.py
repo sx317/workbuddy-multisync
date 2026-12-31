@@ -187,14 +187,13 @@ _PROC_CACHE_TTL = 1.5
 
 
 def list_workbuddy_processes(force: bool = False) -> list[dict]:
-    """Cached wrapper around the CIM process query (PowerShell spawn ~0.4s)."""
-    now = time.time()
-    if not force and _PROC_CACHE["data"] is not None and (now - _PROC_CACHE["ts"]) < _PROC_CACHE_TTL:
-        return [dict(x) for x in _PROC_CACHE["data"]]
-    res = _list_workbuddy_processes_raw()
-    _PROC_CACHE["ts"] = time.time()
-    _PROC_CACHE["data"] = res
-    return [dict(x) for x in res]
+    """Return all WorkBuddy client processes (full tree including daemons and --type= children).
+
+    Delegates to proc_tree so family-based attribution can see real parent-child links.
+    """
+    from .proc_tree import list_workbuddy_client_processes
+
+    return list_workbuddy_client_processes(force=force)
 
 
 def _list_workbuddy_processes_raw() -> list[dict]:

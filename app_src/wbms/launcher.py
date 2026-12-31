@@ -96,28 +96,26 @@ def spawn_profile(
         close_fds=True,
         creationflags=creationflags,
     )
+    try:
+        from .proc_tree import record_launched_pid
+
+        record_launched_pid(p.key, proc.pid)
+    except Exception:
+        pass
     return proc
 
 
-def get_profile_pids(p: InstanceProfile, force: bool = False) -> list[int]:
+def get_profile_pids(p: InstanceProfile, force: bool = False, profiles: Optional[dict] = None) -> list[int]:
+    """Verified main-window PIDs for this exact profile only (never daemon children)."""
+    from .proc_tree import attribute_processes
+    from .profiles import build_profiles
+
+    profs = profiles if profiles is not None else build_profiles()
+    if p.key not in profs:
+        profs = dict(profs)
+        profs[p.key] = p
     procs = list_workbuddy_processes(force=force)
-    pids = []
-    target_ud = norm_cmp(p.user_data_dir)
-    for pr in procs:
-        ud = pr.get("user_data_dir")
-        if ud and norm_cmp(ud) == target_ud:
-            pids.append(pr["pid"])
-    if not pids and not p.is_clone:
-        # Original may not expose --user-data-dir on its own cmdline until children spawn;
-        # match main process by exe path when no other profile claims it
-        known = {norm_cmp(x) for x in (target_ud,)}
-        for pr in procs:
-            ud = pr.get("user_data_dir")
-            if ud and norm_cmp(ud) not in known:
-                continue
-            if ud is None and norm_cmp(pr.get("exe") or "") == norm_cmp(p.exe_path):
-                pids.append(pr["pid"])
-    return sorted(set(int(x) for x in pids))
+    return list(attribute_processes(profs, procs).get(p.key, {}).get("main_pids") or [])
 
 
 def same_account_conflict(profiles: dict, clone_key: str, runtime: Optional[dict] = None) -> Optional[dict]:
@@ -164,7 +162,7 @@ def launch_profile(
     runtime = profiles_with_runtime(engine.profiles)
 
     conflict = None
-    if cfg.get("dedupe_same_account", True):
+    if cfg.get("dedupe_same_account", False):
         if p.is_clone:
             conflict = same_account_conflict(engine.profiles, profile_key, runtime)
         else:
@@ -256,13 +254,25 @@ def close_profile(engine, profile_key: str, log: LogFn = _noop, wait_s: float = 
         capture_preferences(p, log=log, reason="before-close")
     except Exception:
         pass
-    pids = get_profile_pids(p, force=True)
+    pids = get_profile_pids(p, force=True, profiles=engine.profiles)
     if not pids:
+        try:
+            from .proc_tree import clear_launched_pid
+
+            clear_launched_pid(profile_key)
+        except Exception:
+            pass
         return True
     log("INFO", f"正在温和关闭 {p.label}（PIDs: {', '.join(map(str, pids))}）…")
     ok = close_process_tree_gracefully(pids, timeout_s=wait_s)
     if ok:
-        log("OK", f"{p.label} 已关闭")
+        try:
+            from .proc_tree import clear_launched_pid
+
+            clear_launched_pid(profile_key)
+        except Exception:
+            pass
+        log("OK", f"{p.label} 已关闭（仅关闭该实例已核实的主进程）")
     else:
         log("WARN", f"{p.label} 未能完全关闭（可能仍在保存或最小化到托盘），请手动退出后重试")
     return ok

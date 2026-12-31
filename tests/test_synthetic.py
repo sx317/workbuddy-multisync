@@ -724,21 +724,44 @@ def test_four_way_sync(tmp: Path, profiles: dict[str, InstanceProfile], meta: di
     con.execute("UPDATE sessions SET updated_at=updated_at+10000, title='合成会话·国内甲（已续做）' WHERE id=?", (sid,))
     con.commit()
     con.close()
+    engine.config = dict(engine.config, split_forks=True)
     rep2 = engine.sync_all(reason="synthetic-fork", runtime=rt)
     assert not rep2["errors"], rep2["errors"]
+    assert rep2.get("fork_splits"), f"fork split did not run: {rep2.get('warnings')}"
+    # Original sid keeps ONE main branch (ai-main was newest activity -> branch B); new session carries branch A
     texts = []
     for key2, p in profiles.items():
         txt = (Path(p.projects_dir) / key / f"{sid}.jsonl").read_text(encoding="utf-8")
         okv, verr = validate_transcript_text(txt)
-        assert okv, f"{key2} merged invalid: {verr}"
-        assert "模拟：国内分身继续做步骤A" in txt and "模拟：国际原版继续做步骤B" in txt, f"{key2} lost a branch"
+        assert okv, f"{key2} main transcript invalid: {verr}"
+        assert "模拟：国际原版继续做步骤B" in txt and "模拟：国内分身继续做步骤A" not in txt, f"{key2} main branch mixed: {key2}"
         texts.append(txt)
+    assert len({hashlib.sha256(t.encode()).hexdigest() for t in texts}) == 1, "main branch not converged across 4 profiles"
+    # New independent branch session exists on all 4 profiles with branch A content only
+    new_sids = set()
+    for key2, p in profiles.items():
         con = sqlite3.connect(p.db_path)
-        t = con.execute("SELECT title FROM sessions WHERE id=?", (sid,)).fetchone()[0]
+        rows = con.execute("SELECT id, title FROM sessions WHERE id != ? AND (custom_title LIKE '%分叉续聊%' OR title LIKE '%分叉续聊%') AND deleted_at IS NULL", (sid,)).fetchall()
         con.close()
-        assert "已续做" in (t or ""), f"{key2} title not updated: {t}"
-    assert len({hashlib.sha256(t.encode()).hexdigest() for t in texts}) == 1
-    print("  分叉续聊合并：国内分身步骤A + 国际原版步骤B 均保留，四端收敛为同一份合法正文，标题同步 ✓")
+        assert len(rows) == 1, f"{key2} expected exactly 1 split session, got {rows}"
+        nsid = rows[0][0]
+        new_sids.add(nsid)
+        ntxt = (Path(p.projects_dir) / key / f"{nsid}.jsonl").read_text(encoding="utf-8")
+        okv, verr = validate_transcript_text(ntxt)
+        assert okv, f"{key2} new branch invalid: {verr}"
+        assert "模拟：国内分身继续做步骤A" in ntxt and "模拟：国际原版继续做步骤B" not in ntxt, f"{key2} branch session mixed!"
+    assert len(new_sids) == 1, f"new session ids differ across profiles: {new_sids}"
+    nsid = next(iter(new_sids))
+    # Idempotency: running sync again must NOT create more split sessions
+    rep2b = engine.sync_all(reason="synthetic-fork-again", runtime=rt)
+    assert not rep2b["errors"], rep2b["errors"]
+    assert not rep2b.get("fork_splits"), f"fork split ran twice (non-idempotent): {rep2b.get('fork_splits')}"
+    for p in profiles.values():
+        con = sqlite3.connect(p.db_path)
+        cnt = con.execute("SELECT COUNT(*) FROM sessions WHERE custom_title LIKE '%分叉续聊%' AND deleted_at IS NULL").fetchone()[0]
+        con.close()
+        assert cnt == 1, f"split count drifted on {p.key}: {cnt}"
+    print("  分叉拆分为独立对话：原对话保留主线B、新对话独立承载分支A（互不混杂、四端收敛、二次同步零重复）✓")
 
     # 3d. corrupt one copy + wrong uid -> audit -> repair
     p_cn = profiles["cn-main"]

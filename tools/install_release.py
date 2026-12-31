@@ -1,7 +1,13 @@
-"""Install built exe + assets to %LOCALAPPDATA%/Programs/WorkBuddyMultiSync and create shortcuts."""
+"""Install built exe + app_src + recovery tool + assets to %LOCALAPPDATA%/Programs/WorkBuddyMultiSync.
+
+Also creates desktop / Start Menu shortcuts (including the Recovery & Audit tool shortcut).
+Safe to re-run while the manager GUI is open: a locked running exe is renamed aside instead of failing.
+"""
+import argparse
 import os
 import shutil
 import sys
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -55,8 +61,12 @@ def readme_text() -> str:
     命令行：--sync-now --sync-since-days 3 或 --sync-now --sync-session <SID>。
   • 启动按键：「启动分身/原版（先同步）」先同步再启动；「启动分身/原版（不同步）」只启动不同步。
   • 同步时显示进度条、百分比、会话数与预计剩余时间。
-  • 同账号重复登录保护：同品牌原版与分身同时登录同一账号时，自动关闭分身并提示。
-  • 原工作目录已不存在的会话：四端同步删除（先备份并写审计记录，可关闭此选项）。
+  • 同账号重复登录保护：默认关闭（dedupe_same_account=false），后台守护绝不自动关闭你的任何窗口；
+    如需开启可在选项栏勾选「同品牌同账号同时登录时自动关闭分身」。
+  • 原工作目录已不存在的会话：默认保留并自动修复工作目录（delete_missing_cwd=false），
+    绝不因文件夹被改名/移动就把会话四端同步删除（可在选项栏改回）。
+  • 分叉拆分（默认开启）：同一对话在不同端各自继续聊出新内容时，自动保留一条主线在原会话，
+    其余分叉拆成独立新会话「原标题（分叉续聊）」，避免不同分支被揉进同一条上下文。
   • 个性化设置（皮肤/主题等）在同步、重启、切换账号后自动保留与恢复。
   • 跨设备只显示一部分/最新消息缺失：同步会自动登记工作区、补齐附加会话数据，并重置指向旧账号的
     云端会话映射；重置后请完全退出并重新打开 WorkBuddy 客户端，客户端会按当前账号重新上传完整对话。
@@ -94,14 +104,46 @@ def readme_text() -> str:
 """
 
 
-def main():
+def _copy_tree_clean(src: Path, dst: Path) -> None:
+    """Replace a directory tree cleanly, excluding __pycache__ / *.pyc."""
+    if dst.exists():
+        shutil.rmtree(dst, ignore_errors=True)
+    shutil.copytree(src, dst, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="Install WorkBuddy MultiSync release")
+    ap.add_argument("--python-exe", default="", help="Console python.exe path for the recovery-tool shortcut")
+    args = ap.parse_args()
+
     exe_src = ROOT / "dist" / f"{EXE_NAME}.exe"
     if not exe_src.is_file():
         print("ERROR: exe not built yet:", exe_src)
         return 1
     INSTALL_DIR.mkdir(parents=True, exist_ok=True)
     exe_dst = INSTALL_DIR / f"{EXE_NAME}.exe"
-    shutil.copy2(exe_src, exe_dst)
+    # Keep install dir tidy: remove stale .old.exe from earlier upgrades, and rename a
+    # currently running exe to .old.exe so Windows file lock never blocks installation.
+    stale_old = INSTALL_DIR / f"{EXE_NAME}.old.exe"
+    if stale_old.exists():
+        try:
+            stale_old.unlink()
+        except OSError:
+            pass
+    try:
+        shutil.copy2(exe_src, exe_dst)
+    except PermissionError:
+        os.replace(exe_dst, stale_old)
+        shutil.copy2(exe_src, exe_dst)
+        print("Note: manager exe is currently running; new version installed, please close & reopen the GUI window.")
+
+    # Install app_src (used by recover_wbms.py), recovery script and guides
+    _copy_tree_clean(ROOT / "app_src", INSTALL_DIR / "app_src")
+    for rel in ("recover_wbms.py", "README.md", "CHANGELOG.md", "docs/防遗漏与找回指南.txt"):
+        s = ROOT / rel
+        if s.is_file():
+            shutil.copy2(s, INSTALL_DIR / Path(rel).name)
+
     assets_dst = INSTALL_DIR / "assets"
     assets_dst.mkdir(exist_ok=True)
     for f in (ROOT / "assets").iterdir():
@@ -126,6 +168,17 @@ def main():
         sm = START_MENU / Path(name).name
         ok2 = create_shortcut(str(sm), target, args=args, icon=icon, workdir=wd, desc=desc)
         print(f"[{'OK' if ok2 else 'FAIL'}] {sm}")
+
+    # Recovery & audit tool shortcut -> console python.exe + recover_wbms.py
+    py_exe = args.python_exe or shutil.which("python.exe") or sys.executable
+    rec_script = str(INSTALL_DIR / "recover_wbms.py")
+    rec_name = "WorkBuddy 找回与体检工具.lnk"
+    rec_desc = "找回缺失/被删会话、四端体检修复、旧备份清理（写操作前自动备份数据库）"
+    for folder in (DESKTOP, START_MENU):
+        lnk = folder / rec_name
+        ok = create_shortcut(str(lnk), py_exe, args=f'"{rec_script}"', icon=icon_manager, workdir=workdir, desc=rec_desc)
+        print(f"[{'OK' if ok else 'FAIL'}] {lnk} -> {py_exe}")
+
     print("Installed to:", INSTALL_DIR)
     print("Exe:", exe_dst, exe_dst.stat().st_size, "bytes")
     return 0

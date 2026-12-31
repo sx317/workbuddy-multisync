@@ -1,4 +1,22 @@
-# WorkBuddy 分身同步管家 · WorkBuddy MultiSync
+# WorkBuddy 分身同步管家 · WorkBuddy MultiSync（增强补丁版）
+
+> **本仓库说明**：本仓库基于上游 [`crt278979/workbuddy-multisync`](https://github.com/crt278979/workbuddy-multisync) **v1.3.0**（保留 MIT 许可证与原作者署名），是在真实四实例、多账号环境中长期使用后修复了上游多个高危缺陷的**增强补丁版**。下方部分功能表为上游原始文档，**默认行为请以本节与 [`docs/CUSTOM_PATCHES.md`](docs/CUSTOM_PATCHES.md) 为准**。
+>
+> **相比上游 v1.3.0 的关键改进**
+> 1. **进程归属与防乱关修复**：按父子进程家族精确归属实例，原版/分身后台 daemon 不再串号（修复「只开 2 个显示 4 个运行」「点关闭原版误杀分身 daemon」）；默认关闭同账号自动关分身（`dedupe_same_account=false`），关闭窗口即彻底退出，不写注册表开机自启。
+> 2. **分叉对话自动拆成两个独立会话**（`split_forks=true`）：同一对话在不同端各自聊出新内容时，保留主线 + 另建 `（分叉续聊）` 独立新会话，不再把两路不同上下文揉进同一条对话；重复同步幂等不重复拆。
+> 3. **换账号归属与 AI 5.13 凭证路径修复**：修复增量缓存不校验当前登录 UID 导致换账号后旧会话隐藏的问题；适配国际版 5.13.x `<configDir>/auth/` 凭证路径（5.12 回退兼容）。
+> 4. **安全默认值**：`delete_missing_cwd=false`（文件夹改名/移动不再触发四端同步删会话）、`sync_mode=manual`（只手动同步，不偷偷合并）。
+> 5. **90 天旧备份自动清理**（`wbms/cleanup.py`）：只清理 MultiSync 自身超过 90 天的同步备份，每个文件至少留最新一份 CAS，绝不动聊天记录和账号库。
+> 6. **找回工具 + 一键复现脚本**：根目录 `recover_wbms.py`（桌面快捷方式「WorkBuddy 找回与体检工具」）支持找回正文缺失/被软删会话、体检与备份清理；`setup.bat` 一键完成测试、打包、安装（自动规避 `TCL_LIBRARY` 污染）。
+>
+> **在任意 Windows 电脑上从零复现（推荐）**：安装官方 Python 3.10–3.13（勾选 `tcl/tk and IDLE` 与 `Add python.exe to PATH`）并登录过国内/国际 WorkBuddy 后：
+> ```powershell
+> git clone <本仓库地址>
+> cd <仓库目录>
+> setup.bat          # 或: python tools\setup_local.py
+> ```
+> 完成后桌面即有 `WorkBuddy 分身管家` 与 `WorkBuddy 找回与体检工具` 快捷方式。详细技术说明见 [`docs/CUSTOM_PATCHES.md`](docs/CUSTOM_PATCHES.md)，找回步骤见 [`docs/防遗漏与找回指南.txt`](docs/防遗漏与找回指南.txt)。
 
 [![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11-0078D4?logo=windows&logoColor=white)](#)
@@ -57,7 +75,10 @@
 | 删除同步 | 任意一端在客户端删除会话后，下次同步把该删除传播到其他实例（以删除时间为准；若删除后另一端又继续聊过，则以较新的续聊为准，不会被误删）；原工作目录已不存在的会话自动在四端同步删除（可关闭） |
 | 手动筛选同步 | 手动同步时可按时间窗口（近 1/3/5/7/30 天或自定义）只导入最近会话，或只导入某一个/几个指定对话；删除传播同样遵守筛选 |
 | 进度条与剩余时间 | 同步时显示阶段、百分比、会话完成数和剩余时间估算（按历史耗时标定，较准确），进度单调递增 |
-| 重复登录保护 | 同品牌原版与分身同时登录同一账号时，自动关闭分身并弹窗提示（国内/国际同理） |
+| 重复登录保护（增强版默认关闭） | 上游默认开启同账号自动关分身；增强版 `dedupe_same_account=false` 默认不自动关闭任何窗口，可在选项栏勾选开启 |
+| 进程家族精确归属（增强版新增） | 按 PPID 进程家族 + `--user-data-dir`/调试端口/启动 PID 记录识别实例，后台 daemon 不再冒充原版；关闭只作用于已核实的主窗口进程 |
+| 分叉拆分为独立对话（增强版新增） | 两端对同一对话各自续聊了不同内容时自动拆成「原标题」+「原标题（分叉续聊）」两个独立会话，互不串上下文；可用 `split_forks` 开关关闭 |
+| 找回工具与 90 天备份清理（增强版新增） | `recover_wbms.py` 一键找回缺失/软删会话（先自动备份整库）；只清理超过 90 天的同步备份（`auto_clean_old_backups`），绝不动聊天与账号库 |
 | 个性化设置持久化 | 皮肤/主题等偏好设置（`preferences.json`）在同步、重启、切换账号后自动保留与恢复，原版与分身各自独立不互相覆盖 |
 | 跨设备可见性修复 | 自动登记 `workspaces` 工作区、补齐 `session_turn_interruptions` / `session_model_switch_events` / `spaces` / `space_folders`；重置仍指向旧账号的 `edge-sync-mapping` 云端通道，客户端重启后按当前账号重传完整对话（解决跨设备只显示一部分、最新消息缺失） |
 | 启动按键 | 每张卡片提供「启动分身/原版（先同步）」与「启动分身/原版（不同步）」两个按钮，点完「立即同步」无需再点「先同步」 |
@@ -97,6 +118,15 @@ python app_src\main.py --sync-now --sync-session <SID>  # 只同步指定会话
 
 ### 方式 C：构建并安装桌面版
 
+**增强版一键方式（自动跑测试 + 检查 tkinter + 生成找回工具快捷方式 + 合并安全默认配置）**：
+
+```powershell
+python tools\setup_local.py
+# 或直接双击仓库根目录的 setup.bat
+```
+
+**上游手动三步（等价手动命令）**：
+
 ```powershell
 python -m pip install --target .build-deps -r requirements.txt
 python tools\make_icons.py          # 由官方图标生成 manager / clone_cn / clone_ai 三套图标
@@ -132,8 +162,8 @@ python tools\install_release.py     # 安装到 %LOCALAPPDATA%\Programs\WorkBudd
 - 国际分身（AI 5.12.x）运行在独立的主目录（`%USERPROFILE%\.workbuddy-ai-2\home`），其中 `WorkBuddy`、`WorkBuddy AI`、`Downloads`、`Desktop`、`Documents` 等目录以 junction 链接回真实目录，工作目录与文件位置保持不变；它的登录凭证存放在该主目录的 `AppData\Local\CodeBuddyExtension\Data\Public\auth\` 下，因此可与原版同时登录不同账号。
 - **同步方式默认手动**：点 **「立即同步」** 对四端做一次同步；勾选「自动同步」则恢复定时（默认 20 秒）+ 实例启动/退出事件触发。无论四个实例是否同一账号、是否同时运行，手动同步都可用；正在生成中的会话会自动延后（保护 4013），下次同步补齐。顶部「⛃ 筛选同步…」可按时间窗口或指定会话只导入部分数据。
 - **同步进度与剩余时间**：同步时窗口顶部显示进度条、当前阶段、百分比、已完成/总会话数与预计剩余时间。
-- **重复登录保护**：同品牌原版与分身若同时登录同一账号，点启动分身会被拦截并自动关闭分身；守护轮询发现后也会自动关闭分身并弹窗提示。
-- **原工作目录不存在的会话**：按你的规则，在四端同步删除（先备份 + 写入 `state\deletions.jsonl` 审计，可在备份中恢复）；`cwd` 为空的他人电脑聊天不受影响。选项栏可取消勾选关闭。
+- **重复登录保护（增强版默认关闭）**：增强版 `dedupe_same_account=false`，后台守护绝不自动关闭任何窗口；若手动在选项栏勾选开启，则同品牌原版与分身同时登录同一账号时自动关闭分身并弹窗提示。
+- **原工作目录不存在的会话（增强版默认保留修复）**：增强版 `delete_missing_cwd=false` + `repair_missing_cwd=true`，文件夹被改名/移动时保留会话并自动映射有效目录，不再四端同步删除（上游 v1.3.0 默认是同步删除）。
 - **跨设备只显示一部分 / 最新消息没同步**：同步会自动登记 `workspaces` 工作区、补齐附加会话表（中断标记、模型切换记录、空间目录），并重置仍指向旧账号的 `edge-sync-mapping` 云端通道；**重置后请完全退出并重新打开 WorkBuddy 客户端**，客户端会按当前账号重新上传完整对话，其他设备即可看到最新内容。
 - **删除同步**：任意一端在客户端里删除会话，下次同步会把删除（软删除 `deleted_at`）同步到其他实例；若删除后另一端又继续聊过（更新时间更新），则以较新的续聊为准，不会被误删。
 - 同一会话同一时间只在一个实例里发消息；若提示 `4013 该会话正被其他 WorkBuddy 实例占用`，关闭另一端的该会话页面或退出该实例后再发。
@@ -148,7 +178,7 @@ python tools\install_release.py     # 安装到 %LOCALAPPDATA%\Programs\WorkBudd
 | # | 根因 | 官方错误码 | 本软件的对策 |
 |---|---|---|---|
 | 1 | 会话 `cwd` 在本机不存在 | `4011 SESSION_CWD_UNAVAILABLE`（前端静默忽略，表现为点不开） | 缺失时按 `space.create_folder_path` → 安全兜底目录映射，并把新 `cwd` 写回四个实例 |
-| 2 | 两端各自续聊产生**分叉**，多条分支挂同一个父节点 | `4010 HISTORY_LOAD_FAILED` | 按 `conversationRequestId` 分轮次合并 → 全局**重建单链 `parentId`** → tip 回溯必须 100% 覆盖链节点 |
+| 2 | 两端各自续聊产生**分叉**，多条分支挂同一个父节点 | `4010 HISTORY_LOAD_FAILED` | 增强版默认 `split_forks=true`：先识别真实分叉并**拆成两个独立会话**（各自线性单链，绝不交叉拼接）；关闭 `split_forks` 时回退上游方案：按 `conversationRequestId` 分轮次合并 → 全局**重建单链 `parentId`** |
 | 3 | 直接拷贝 JSONL 留下半行、重复 id、工具调用不配对/重复 | `11148` / `11149` / `10009` | 写前 `validate_transcript_text` 严格校验，不通过**拒绝写入**并告警 |
 | 4 | 直接复制 `workbuddy.db` 漏掉 WAL 或读到写入中间态 | 数据库损坏 | 读端用 SQLite 在线 `backup()` 一致性快照；写端 `BEGIN IMMEDIATE` 事务 |
 | 5 | 目标会话正被另一实例写入时被覆盖 | `4013 SESSION_WRITER_BUSY` | 活跃会话（`status∈{working,running,streaming,pending}` 或 4 秒内被写入）延后同步 |

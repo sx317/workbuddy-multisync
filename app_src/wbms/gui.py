@@ -342,11 +342,16 @@ class App:
         opt_row1.pack(fill="x", pady=(0, 6))
         opt_row2 = tk.Frame(inner, bg=CARD)
         opt_row2.pack(fill="x")
+        opt_row3 = tk.Frame(inner, bg=CARD)
+        opt_row3.pack(fill="x", pady=(6, 0))
         self.var_cross = tk.BooleanVar(value=bool(self.config.get("cross_brand", True)))
         self.var_skills = tk.BooleanVar(value=bool(self.config.get("sync_skills", True)))
         self.var_cfg = tk.BooleanVar(value=bool(self.config.get("sync_user_config", True)))
         self.var_auto_sync = tk.BooleanVar(value=str(self.config.get("sync_mode", "manual")) == "auto")
         self.var_cwd = tk.BooleanVar(value=bool(self.config.get("delete_missing_cwd", True)))
+        self.var_clean = tk.BooleanVar(value=bool(self.config.get("auto_clean_old_backups", True)))
+        self.var_split_forks = tk.BooleanVar(value=bool(self.config.get("split_forks", True)))
+        self.var_dedupe = tk.BooleanVar(value=bool(self.config.get("dedupe_same_account", False)))
         self.var_autostart = tk.BooleanVar(value=bool(self.config.get("auto_start_windows", False)))
         self.var_interval = tk.IntVar(value=int(self.config.get("sync_interval_sec", 20)))
 
@@ -400,7 +405,9 @@ class App:
         sp.pack(side="left")
         sp.bind("<FocusOut>", lambda e: self.on_options_changed())
         tk.Label(opt_row2, text="秒", bg=CARD, fg=MUTED, font=("Microsoft YaHei UI", 9)).pack(side="left", padx=(2, 10))
-        tk.Label(opt_row2, text="增量同步与备份已开启 · 未变化内容不重复备份", bg=CARD, fg=SOFT_BLUE, font=("Microsoft YaHei UI", 8)).pack(side="left")
+        mk_check(opt_row2, "自动清理3个月前的旧备份（不动聊天记录）", self.var_clean, "勾选（默认）：每次同步时每天最多自动清理一次超过90天的同步备份（DB快照/旧正文备份/修复备份/CAS过期历史版本，每文件至少保留最新一份备份），绝不清理聊天会话、正文与账号库。取消勾选则永不自动清理。").pack(side="left", padx=(0, 10))
+        mk_check(opt_row3, "同一对话两端聊不同内容时拆成两个独立会话", self.var_split_forks, "勾选（默认）：两端各自续聊同一对话产生分叉时，原对话保留一条主线，另一支另存为独立新会话（标题带「分叉续聊」），不揉进同一条 parentId 链；取消勾选则沿用按轮次合并进同一对话。").pack(side="left", padx=(0, 20))
+        mk_check(opt_row3, "同品牌同账号同时登录时自动关闭分身", self.var_dedupe, "默认不勾选：绝不后台自动关闭任何客户端窗口（原版和分身都不会被误关）。仅在你明确勾选后才启用同账号去重关闭。").pack(side="left")
 
         # Notebook
         nb = ttk.Notebook(body)
@@ -809,9 +816,13 @@ class App:
                 "cross_brand": bool(self.var_cross.get()),
                 "sync_skills": bool(self.var_skills.get()),
                 "sync_user_config": bool(self.var_cfg.get()),
-                "auto_daemon": True,
+                "auto_daemon": True if bool(self.var_auto_sync.get()) else False,
                 "sync_mode": "auto" if bool(self.var_auto_sync.get()) else "manual",
                 "delete_missing_cwd": bool(self.var_cwd.get()),
+                "auto_clean_old_backups": bool(self.var_clean.get()),
+                "split_forks": bool(self.var_split_forks.get()),
+                "dedupe_same_account": bool(self.var_dedupe.get()),
+                "backup_retention_days": int(self.config.get("backup_retention_days", 90) or 90),
                 "repair_missing_cwd": True,
                 "auto_start_windows": bool(self.var_autostart.get()),
                 "sync_interval_sec": iv,
@@ -1224,7 +1235,7 @@ class App:
             rt = self.daemon.get_runtime(force_poll=True)
             if rt.get(key, {}).get("running"):
                 # Same-account guard also applies when the clone is already running
-                if p.is_clone and self.config.get("dedupe_same_account", True):
+                if p.is_clone and self.config.get("dedupe_same_account", False):
                     conflict = same_account_conflict(self.profiles, key, rt)
                     if conflict:
                         op = self.profiles[conflict["orig"]]

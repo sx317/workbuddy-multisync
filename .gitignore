@@ -23,6 +23,18 @@ tests/gui_screenshot.png
 tests/_*.txt
 tests/_*.png
 
+# Never commit local sync state, chat databases, backups, or credentials
+config.json
+state/
+backups/
+logs/
+accounts/
+restored/
+*.db
+*.sqlite
+*.sqlite3
+*.jsonl
+
 # OS
 Thumbs.db
 Desktop.ini

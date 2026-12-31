@@ -1,0 +1,90 @@
+WorkBuddy 分身同步管家（增强补丁版）— 防遗漏、防误关与找回指南
+====================================================================
+
+一、增强版默认配置（config.recommended.json）
+配置位置：%LOCALAPPDATA%\WorkBuddyMultiSync\config.json
+- sync_mode = "manual"：只在你点「立即同步」（或双击「国内分身/国际分身」启动快捷方式）时同步；
+  平时聊天绝不会被后台悄悄合并或改动。
+- auto_daemon = false、auto_start_windows = false：关闭管理器窗口（点右上角 X）即真正退出，
+  不开机自启、不缩到托盘后台常驻守护；不会修改注册表 Run 启动项。
+- dedupe_same_account = false：关闭「同品牌同账号自动关闭分身」，绝不自动关你正在用的窗口。
+- delete_missing_cwd = false、repair_missing_cwd = true：原工作文件夹被改名/移动时，保留会话并
+  自动修复目录映射，绝不因目录不存在就把会话四端同步删除。
+- split_forks = true：同一对话在两端各自续聊了不同内容时，自动拆分成两个独立会话（详见第四节）。
+- auto_clean_old_backups = true、backup_retention_days = 90：每天最多一次自动清理超过 90 天的
+  MultiSync 旧同步备份，绝不动聊天正文/数据库会话和账号库（详见第五节）。
+- 90 天自动清理只针对「备份」，不会删除任何会话本身；软删除的会话也仍然保留在数据库里可找回。
+
+二、日常怎么用最稳妥
+1. 想开管理界面：双击桌面「WorkBuddy 分身管家」。关界面就点右上角 X（直接退出）。
+2. 想同步：点界面上的「立即同步」。想先同步再开分身：双击桌面「WorkBuddy 国内分身」或
+   「WorkBuddy 国际分身」（先同步一次再启动该分身；托盘守护图标只在手动打开或点了这两个快捷方式
+   后存在，关闭托盘图标即可退出）。
+3. 换账号后看不到原对话：直接点一次「立即同步」。增强版已修复「增量缓存不检查当前登录 UID」的
+   上游缺陷，会把当前实例全部会话的 user_id 同步到该实例当前登录的账号名下，并在另一账号下不可见。
+4. 跨设备（另一台电脑）看不到最新对话：同步会自动重置指向旧账号的云端会话映射并登记工作区。
+   同步完成后，请手动「完全退出并重新打开」一次对应的 WorkBuddy 客户端（正常从菜单/托盘退出，
+   不要强杀进程），客户端会按当前登录账号把完整对话重新上传到云端，其它设备即可拉到。
+5. 同一时间尽量只在一个实例里对同一个会话发消息。如果两端同时续聊了不同内容，开启 split_forks
+   后下次同步会自动拆成两个独立对话，不会串上下文。
+
+三、万一发现遗漏/丢失，怎么找回（按顺序试）
+【方法 1】双击桌面「WorkBuddy 找回与体检工具」快捷方式（推荐，中文菜单，全自动先备份）：
+  菜单 1「一键找回缺失对话」：先把四端数据库整库快照备份到 restored\<时间>_before_sync_repair\，
+    再全量同步 + 四端体检修复（repair_profile），自动从其它健康端打捞/合并缺失或损坏的正文。
+  菜单 2「找回被删除的会话」：输入会话标题里的几个字或会话 ID（支持在历史 DB 快照里搜索），
+    确认后：① 先备份四端整库 → ② 清除软删除标记 deleted_at 并把 updated_at 刷新晚于删除墓碑
+    （防止被删除同步再次删掉）→ ③ 从健康端/CAS 备份补齐正文 → ④ 同步回四端。
+  菜单 3「只读体检」：只读检查四端数据库、正文与归属，不修改任何数据。
+  菜单 5「清理旧同步备份」：先预览超过 90 天的备份数量和体积，确认 yes 后才执行。
+
+【方法 2】命令行（适合让 AI 助手代跑或在终端执行）：
+  先 cd 到安装目录：
+    cd /d %LOCALAPPDATA%\Programs\WorkBuddyMultiSync
+  用你本机的 python.exe 执行 recover_wbms.py：
+    python recover_wbms.py --check                        # 只读体检四端
+    python recover_wbms.py --list-deleted                 # 列出所有软删除会话
+    python recover_wbms.py --sync-repair                  # 先备份再全量同步+体检修复
+    python recover_wbms.py --undelete "标题关键词" --yes    # 找回匹配的已删会话
+    python recover_wbms.py --cleanup-backups --dry-run     # 预览 90 天备份清理（不删）
+    python recover_wbms.py --cleanup-backups               # 执行清理
+
+  给 AI 助手（在 WorkBuddy 沙箱 Bash 里）的特殊提示：
+  如果 AI 是在 WorkBuddy 内部沙箱 Bash 里运行命令，请不要在沙箱里直接运行打包后的单文件
+  「WorkBuddy分身管家.exe --sync-now」——WorkBuddy 沙箱会拦截 onefile 引导器二次派生的子进程，
+  表现为进程假死（源码 Python 与 onedir 不受影响）。让 AI 改用上面的 python recover_wbms.py
+  命令即可正常完成同步与修复；你在普通终端或桌面双击运行 exe 完全不受此限制。
+
+【方法 3】手动从备份目录恢复（终极兜底）：
+  备份根目录：%LOCALAPPDATA%\WorkBuddyMultiSync\
+  - backups\cas\          ：内容寻址备份，按 SHA-256 去重，每个文件保留最近 20 个版本，
+                            索引在 state\backup_index.json。正常 90 天自动清理只清 CAS 的过期
+                            history 条目并始终保留最新一份，不会把最新备份清掉。
+  - backups\repairs\<时间>\：每次体检修复/分叉拆分前自动保存的整库快照与 .jsonl 原文件备份。
+  - restored\<时间>\     ：找回工具每次执行前自动保存的 db_backup 整库快照。
+  - state\deletions.jsonl：删除审计日志（谁在什么时候删了哪条会话，只增不删）。
+  - logs\sync.log        ：同步运行日志。
+  手动替换整库 workbuddy.db 前，请务必先「正常退出」对应的 WorkBuddy 客户端；更推荐直接用找回
+  工具或把 .jsonl 交给 AI 用 wbms.jsonl_merge 合并写回，避免覆盖掉别人刚写入的新对话。
+
+四、分叉拆分规则（split_forks=true）详解
+- 触发条件：对同一 session id，两端各自的「活跃对话链」（按 parentId 从最新末端回溯到根）的
+  用户提问轮次序列，在公共前缀之后**各自都有对方没有的新轮次**。
+- 不触发拆分的情况：
+  * 一端只是还没同步上另一端的进度（链条停在公共前缀上）→ 属于落后追赶，直接跟随主线更新。
+  * 会话正在生成回复中（客户端忙）→ 本次延后，等生成完成再处理。
+  * 关闭了选项栏「同一对话两端聊不同内容时拆成两个独立会话」→ 回退到上游 v1.3.0 的合并模式。
+- 拆分结果：
+  * 主线保留在原会话 ID（优先级：国内原版 > 国际原版 > 分身，或取最近活跃主端）。
+  * 其它真实分叉支另建全新的独立会话 ID（UUIDv5，按分叉内容确定性生成——重复点同步不会重复拆），
+    标题为「原标题（分叉续聊）」，拥有独立的 .jsonl（parentId 单链、sessionId/plans 路径已重写）、
+    独立的 plans/tasks 目录，并分发到四个实例各自的当前登录账号名下。
+
+五、90 天自动清理说明
+- 配置：auto_clean_old_backups（GUI 有勾选框）、backup_retention_days（默认 90）。
+- 只清理 %LOCALAPPDATA%\WorkBuddyMultiSync\ 下 MultiSync 自己产生的备份：
+  backups/db、jsonl、skills、files、archive 下超期的文件；全部文件均超期的 repairs/restored
+  快照目录；以及 CAS 索引里超期的历史版本（每个文件至少保留最新一份内容）。
+- 年龄判定取「文件修改时间」与「备份落盘时间（ctime）」中较新的那个，防止刚备份的旧 mtime 文件
+  被误判为超期而立即删除。
+- 绝不清理：四个客户端的 sessions 表、projects/*.jsonl 聊天正文、账号库 accounts\。

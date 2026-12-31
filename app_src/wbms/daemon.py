@@ -22,28 +22,15 @@ def _noop_status(status: dict) -> None:
 
 
 def runtime_from_processes(profiles: dict, procs: list[dict]) -> dict:
-    """Build runtime dict {key: {running, pids}} from one process snapshot."""
+    """Build runtime dict {key: {running, pids}} from family attribution (no cross-talk)."""
+    from .proc_tree import attribute_processes
+
+    attr = attribute_processes(profiles, procs)
     out = {}
-    known_uds = {k: norm_cmp(p.user_data_dir) for k, p in profiles.items()}
-    for k, p in profiles.items():
-        pids = []
-        for pr in procs:
-            ud = pr.get("user_data_dir")
-            if ud and norm_cmp(ud) == known_uds[k]:
-                pids.append(pr["pid"])
-        if not pids and not p.is_clone:
-            # Original main process might not expose --user-data-dir in its own cmdline
-            # before children spawn; attribute unattributed processes by exe path.
-            claimed_uds = set()
-            for pr in procs:
-                ud = pr.get("user_data_dir")
-                if ud:
-                    claimed_uds.add(norm_cmp(ud))
-            for pr in procs:
-                ud = pr.get("user_data_dir")
-                if ud is None and norm_cmp(pr.get("exe") or "") == norm_cmp(p.exe_path):
-                    pids.append(pr["pid"])
-        out[k] = {"running": bool(pids), "pids": sorted(set(int(x) for x in pids))}
+    for k in profiles:
+        a = attr.get(k, {})
+        mains = sorted(set(int(x) for x in (a.get("main_pids") or [])))
+        out[k] = {"running": bool(mains), "pids": mains, "family_pids": list(a.get("family_pids") or [])}
     return out
 
 
@@ -142,7 +129,7 @@ class SyncDaemon:
         self._emit_status()
 
     def _handle_same_account(self, rt: dict) -> None:
-        if not self.config.get("dedupe_same_account", True):
+        if not self.config.get("dedupe_same_account", False):
             return
         from .launcher import CLONE_KEYS, close_profile, same_account_conflict
 

@@ -281,9 +281,8 @@ def _clone_home_auth_file(home: str, auth_id: str) -> str:
 
 def clone_auth_target_path(p: InstanceProfile) -> str:
     """Where a clone's credential must be written so that its client actually reads it."""
-    home = isolated_home_dir(p)
-    if home:
-        return _clone_home_auth_file(home, p.auth_id)
+    if p.brand == "ai":
+        return auth_file_path(p)
     return v2_auth_file_path(p)
 
 
@@ -327,17 +326,19 @@ def ensure_clone_home(p: InstanceProfile) -> Optional[str]:
 def auth_file_path(p: InstanceProfile) -> str:
     """The credential file the installed client actually reads/writes for this instance.
 
-    - CN 5.13.x: per-config `<configDir>/auth/<authId>.info` (falls back to the legacy global
-      path only for older builds that have neither the file nor a migration marker).
-    - AI 5.12.x: global `<home>/AppData/Local/CodeBuddyExtension/Data/Public/auth/<authId>.info`
-      (the AI clone's home is isolated, so its path is per-instance in practice).
+    - CN 5.13.x & AI 5.13.x: per-config `<configDir>/auth/<authId>.info` (authoritative when
+      present; AI 5.13.x migrated from global auth to per-config auth).
+    - AI 5.12.x (legacy, only when `<configDir>/auth/` is absent): global
+      `<home>/AppData/Local/CodeBuddyExtension/Data/Public/auth/<authId>.info`.
     """
+    v2 = v2_auth_file_path(p)
     if p.brand == "ai":
+        if os.path.isfile(v2) or os.path.isfile(v2 + ".logged-out") or os.path.isfile(v2 + ".migrated"):
+            return v2
         home = isolated_home_dir(p)
         if home:
             return _clone_home_auth_file(home, p.auth_id)
         return _ai_global_auth_file(p.auth_id)
-    v2 = v2_auth_file_path(p)
     if os.path.isfile(v2) or os.path.isfile(v2 + ".logged-out") or os.path.isfile(v2 + ".migrated"):
         return v2
     return legacy_auth_file_path(p)
@@ -424,47 +425,26 @@ def get_nickname(p: InstanceProfile) -> str:
 
 
 def match_profile_for_process(p: InstanceProfile, procs: list[dict], profiles: dict[str, InstanceProfile]) -> list[int]:
-    """Return main-process PIDs that belong to this exact profile."""
-    exe_norm = norm_cmp(p.exe_path) if p.exe_path else ""
-    cfg_ud = norm_cmp(p.user_data_dir)
-    my_procs = []
-    for pr in procs:
-        if pr.get("user_data_dir") and norm_cmp(pr["user_data_dir"]) == cfg_ud:
-            my_procs.append(pr["pid"])
-            continue
-        # Process without attributed user_data_dir (rare): match by exe path only if main
-        pexe = norm_cmp(pr.get("exe") or "")
-        if pexe and pexe == exe_norm and not pr.get("user_data_dir"):
-            # Avoid double counting launcher stubs; count main Electron process
-            my_procs.append(pr["pid"])
-    # de-dup and filter alive
-    return sorted(set(int(x) for x in my_procs))
+    """Return verified main-window PIDs belonging to this exact profile (family-based)."""
+    from .proc_tree import attribute_processes
+
+    return list(attribute_processes(profiles, procs).get(p.key, {}).get("main_pids", []))
 
 
-def profiles_with_runtime(profiles: dict[str, InstanceProfile]) -> dict[str, dict]:
-    procs = list_workbuddy_processes()
+def profiles_with_runtime(profiles: dict[str, InstanceProfile], force: bool = False) -> dict[str, dict]:
+    from .proc_tree import attribute_processes
+
+    procs = list_workbuddy_processes(force=force)
+    attr = attribute_processes(profiles, procs)
     out = {}
     for k, p in profiles.items():
-        # For main processes with unattributed user_data_dir, only attribute to original if no better match
-        pids = []
-        for pr in procs:
-            ud = pr.get("user_data_dir")
-            if ud and norm_cmp(ud) == norm_cmp(p.user_data_dir):
-                pids.append(pr["pid"])
-        # If still no PIDs, main process may not show child --user-data-dir yet during startup:
-        # check processes whose exe matches and cmdline has no --type= and no matching profile ud
-        if not pids and p.kind == "original":
-            known_ud_norms = {norm_cmp(x.user_data_dir) for x in profiles.values()}
-            for pr in procs:
-                ud = pr.get("user_data_dir")
-                if ud and norm_cmp(ud) in known_ud_norms:
-                    continue
-                pexe = norm_cmp(pr.get("exe") or "")
-                if pexe == norm_cmp(p.exe_path):
-                    pids.append(pr["pid"])
+        a = attr.get(k, {})
+        pids = list(a.get("main_pids") or [])
         out[k] = {
-            "running": bool(pids),
-            "pids": sorted(set(int(x) for x in pids)),
+            "running": bool(a.get("running")),
+            "pids": pids,
+            "main_pids": pids,
+            "family_pids": list(a.get("family_pids") or []),
             "uid": get_uid(p),
             "nickname": get_nickname(p),
             "db_exists": os.path.isfile(p.db_path),
@@ -480,17 +460,19 @@ def load_user_config() -> dict:
         "sync_skills": True,
         "sync_user_config": True,      # same-brand user config & identity files
         "cross_brand_identity": False, # also sync SOUL/USER.md across brands if enabled
-        "auto_daemon": True,
+        "auto_daemon": False,
         "sync_interval_sec": 20,
         # "manual" (default): sync only when the user clicks the sync button / CLI --sync-now
         #   (or explicitly launches/prepares an instance). "auto": periodic + on process events.
         "sync_mode": "manual",
         "repair_missing_cwd": True,
-        # User rule (v1.3): conversations whose recorded working directory no longer exists
-        # are deleted across all instances instead of being repaired to a fake folder.
-        "delete_missing_cwd": True,
+        # Keep False: never auto-delete sessions whose folder was moved/renamed.
+        "delete_missing_cwd": False,
         # Same-brand original + clone both logged into the same account -> auto-close the clone.
-        "dedupe_same_account": True,
+        # Default False: NEVER auto-close user windows from background polling.
+        "dedupe_same_account": False,
+        # Split divergent continuations of the same session into separate conversations.
+        "split_forks": True,
         # Persist per-instance personalisation (theme/skin/preferences.json) across restarts
         # and account switches.
         "persist_preferences": True,
@@ -508,6 +490,10 @@ def load_user_config() -> dict:
         "auth_mode": "independent",
         # Incremental sync & backup: skip re-merging / re-backing-up unchanged sessions.
         "incremental_sync": True,
+        # Auto cleanup of MultiSync's own old backups (NEVER chat sessions / account vault).
+        "auto_clean_old_backups": True,
+        "backup_retention_days": 90,
+        "last_backup_cleanup_at": 0,
     }
     try:
         if cfg_path.is_file():

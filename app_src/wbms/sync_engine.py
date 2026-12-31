@@ -339,6 +339,23 @@ class SyncEngine:
         except Exception as e:
             report["warnings"].append(f"登录凭证同步跳过: {e}")
 
+        # Fork-split pre-pass (before DB snapshots, inside NamedMutex; never recurses into sync_all):
+        # if two instances continued the same conversation with different content, keep the main
+        # branch on the original session and materialize diverging branches as independent new sessions.
+        if do_sess and cfg.get("split_forks", True):
+            try:
+                from .fork_split import split_diverged_forks
+
+                fs_res = split_diverged_forks(self, cfg, runtime=runtime, log=self.log, only_set=only_set)
+                if fs_res.get("splits"):
+                    report["fork_splits"] = fs_res["splits"]
+                    total_new = sum(len(s.get("branches") or []) for s in fs_res["splits"])
+                    report["warnings"].append(
+                        f"检测到 {len(fs_res['splits'])} 个对话在不同实例中分叉，已拆分为独立新会话 {total_new} 个（不揉进同一条对话）"
+                    )
+            except Exception as e:
+                self.log("WARN", f"分叉拆分跳过（沿用安全合并兜底，不影响原数据）: {e}")
+
         # Snapshot all running-source DBs into temp dir (consistent WAL-safe snapshots)
         tmpdir = tempfile.mkdtemp(prefix="wbms_sync_")
         snapshots: dict[str, str] = {}
@@ -426,6 +443,20 @@ class SyncEngine:
                 f"附加会话数据 +{s.get('aux_rows_added', 0)} 行，云端映射重置 {s.get('edge_mapping_reset', 0)} 条",
             )
         self._write_last_report()
+        # Daily retention cleanup of MultiSync's own old backups (default 90 days).
+        # Never touches chat sessions, transcripts in profiles, or accounts/.
+        try:
+            from .cleanup import maybe_run_auto_cleanup
+
+            cres = maybe_run_auto_cleanup(self.base_dir, cfg)
+            if cres and cres.get("files_removed"):
+                self.log(
+                    "OK",
+                    f"自动备份清理：已清理 {cres['files_removed']} 个超过 {cres['retention_days']:g} 天的旧备份文件"
+                    f"（释放 {cres['bytes_freed'] / 1024 / 1024:.1f} MB，仅清理备份目录，聊天记录不受影响）",
+                )
+        except Exception as e:
+            self.log("WARN", f"自动清理旧备份跳过: {e}")
         return report
 
     def _write_last_report(self) -> None:
@@ -1443,6 +1474,14 @@ class SyncEngine:
                                     d = l["project_dir"]
                                     if norm_cmp(d) not in {norm_cmp(x) for x in tdirs} and os.path.isfile(os.path.join(d, f"{sid}.jsonl")):
                                         tdirs.append(d)
+                            # Account switch guard: cache only proves the row was untouched
+                            # since our last write. If the instance's logged-in account changed,
+                            # sessions still carrying the previous owner uid must be re-processed
+                            # so user_id is rewritten to the current logged-in uid.
+                            cur_uid = get_uid(t)
+                            if cur_uid and existing and str(existing.get("user_id") or "") != str(cur_uid):
+                                all_clean = False
+                                break
                             if (
                                 target_file_stamp(tdirs, sid) != cdst.get("file")
                                 or row_stamp(existing) != cdst.get("row")

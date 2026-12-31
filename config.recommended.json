@@ -1,0 +1,23 @@
+{
+  "cross_brand": true,
+  "sync_skills": true,
+  "sync_user_config": true,
+  "cross_brand_identity": false,
+  "auto_daemon": false,
+  "sync_interval_sec": 20,
+  "sync_mode": "manual",
+  "repair_missing_cwd": true,
+  "delete_missing_cwd": false,
+  "dedupe_same_account": false,
+  "split_forks": true,
+  "persist_preferences": true,
+  "sync_workspaces": true,
+  "sync_cloud_mapping": true,
+  "auto_start_windows": false,
+  "install_clones": true,
+  "auth_mode": "independent",
+  "incremental_sync": true,
+  "auto_clean_old_backups": true,
+  "backup_retention_days": 90,
+  "last_backup_cleanup_at": 0
+}
